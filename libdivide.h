@@ -52,6 +52,10 @@
 #include <arm_sve.h>
 #endif
 
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector)
+#include <riscv_vector.h>
+#endif
+
 // Clang-cl prior to Visual Studio 2022 doesn't include __umulh/__mulh intrinsics
 #if defined(_MSC_VER) && (!defined(__clang__) || _MSC_VER > 1930) && \
     (defined(_M_X64) || defined(_M_ARM64) || defined(_M_HYBRID_X86_ARM64) || defined(_M_ARM64EC))
@@ -1579,6 +1583,111 @@ static LIBDIVIDE_INLINE int16_t libdivide_s16_branchfree_recover(const struct li
     const struct libdivide_s16_t den = {denom->magic, denom->more};
     return libdivide_s16_recover(&den);
 }
+
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector)
+static LIBDIVIDE_INLINE vuint16m4_t libdivide_average_u16_rvv(
+    vuint16m4_t n, vuint16m4_t q, size_t vl) {
+#if defined(__riscv_v_intrinsic) && (__riscv_v_intrinsic >= 12000)
+    return __riscv_vaaddu_vv_u16m4(n, q, __RISCV_VXRM_RDN, vl);
+#else
+    return __riscv_vnsrl_wx_u16m4(__riscv_vwaddu_vv_u32m8(n, q, vl), 1, vl);
+#endif
+}
+
+// Divide count elements. The input and output buffers may coincide or be disjoint.
+static LIBDIVIDE_INLINE void libdivide_u16_do_array_rvv(
+    const uint16_t *input, uint16_t *output, size_t count, const struct libdivide_u16_t *denom) {
+    const uint16_t magic = denom->magic;
+    const uint8_t more = denom->more;
+    const uint8_t shift = more & LIBDIVIDE_16_SHIFT_MASK;
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e16m4(count);
+        const vuint16m4_t n = __riscv_vle16_v_u16m4(input, vl);
+        vuint16m4_t q = n;
+        if (magic) {
+            q = __riscv_vmulhu_vx_u16m4(n, magic, vl);
+            if (more & LIBDIVIDE_ADD_MARKER) q = libdivide_average_u16_rvv(n, q, vl);
+        }
+        q = __riscv_vsrl_vx_u16m4(q, shift, vl);
+        __riscv_vse16_v_u16m4(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_u16_branchfree_do_array_rvv(
+    const uint16_t *input, uint16_t *output, size_t count,
+    const struct libdivide_u16_branchfree_t *denom) {
+    const uint16_t magic = denom->magic;
+    const uint8_t shift = denom->more;
+    // For one or two elements the fused scalar shift saves vector setup.
+    if (count <= 2) {
+        for (size_t i = 0; i < count; ++i) {
+            const uint16_t n = input[i];
+            const uint16_t q = libdivide_mullhi_u16(n, magic);
+            output[i] = (uint16_t)(((uint32_t)n + q) >> (1 + shift));
+        }
+        return;
+    }
+
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e16m4(count);
+        const vuint16m4_t n = __riscv_vle16_v_u16m4(input, vl);
+        vuint16m4_t q = __riscv_vmulhu_vx_u16m4(n, magic, vl);
+        q = libdivide_average_u16_rvv(n, q, vl);
+        q = __riscv_vsrl_vx_u16m4(q, shift, vl);
+        __riscv_vse16_v_u16m4(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_s16_do_array_rvv(
+    const int16_t *input, int16_t *output, size_t count, const struct libdivide_s16_t *denom) {
+    const int16_t magic = denom->magic;
+    const uint8_t more = denom->more;
+    const uint8_t shift = more & LIBDIVIDE_16_SHIFT_MASK;
+    const int negative = (more & LIBDIVIDE_NEGATIVE_DIVISOR) != 0;
+    const int16_t bias = (int16_t)((1U << shift) - 1);
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e16m4(count);
+        const vint16m4_t n = __riscv_vle16_v_i16m4(input, vl);
+        vint16m4_t q;
+        if (magic) {
+            q = __riscv_vmulh_vx_i16m4(n, magic, vl);
+            if (more & LIBDIVIDE_ADD_MARKER) {
+                q = negative ? __riscv_vsub_vv_i16m4(q, n, vl) : __riscv_vadd_vv_i16m4(q, n, vl);
+            }
+            q = __riscv_vsra_vx_i16m4(q, shift, vl);
+            const vbool4_t below_zero = __riscv_vmslt_vx_i16m4_b4(q, 0, vl);
+            q = __riscv_vadd_vx_i16m4_mu(below_zero, q, q, 1, vl);
+        } else {
+            const vbool4_t below_zero = __riscv_vmslt_vx_i16m4_b4(n, 0, vl);
+            q = __riscv_vadd_vx_i16m4_mu(below_zero, n, n, bias, vl);
+            q = __riscv_vsra_vx_i16m4(q, shift, vl);
+            if (negative) q = __riscv_vneg_v_i16m4(q, vl);
+        }
+        __riscv_vse16_v_i16m4(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_s16_branchfree_do_array_rvv(
+    const int16_t *input, int16_t *output, size_t count,
+    const struct libdivide_s16_branchfree_t *denom) {
+    const uint8_t more = denom->more;
+    // Use the add/subtract variant of libdivide_s16_do_array_rvv with the
+    // sign of the multiplier set once. A zero multiplier still selects a shift.
+    const int16_t magic =
+        (more & LIBDIVIDE_NEGATIVE_DIVISOR) ? (int16_t)(-(uint16_t)denom->magic) : denom->magic;
+    const struct libdivide_s16_t converted = {magic, (uint8_t)(more | LIBDIVIDE_ADD_MARKER)};
+    libdivide_s16_do_array_rvv(input, output, count, &converted);
+}
+#endif
 
 ////////// SINT32
 

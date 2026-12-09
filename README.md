@@ -132,6 +132,29 @@ Note that you need to define one of macros below to enable vector division:
 * ```LIBDIVIDE_SVE```
 * ```LIBDIVIDE_SVE2```
 
+### RISC-V vector arrays
+
+Define `LIBDIVIDE_RVV` when compiling for a target with RVV, for example with
+`-march=rv64gcv -DLIBDIVIDE_RVV`. The array functions take an input buffer,
+an output buffer, an element count, and a prepared divider. The buffers can
+coincide for in-place division, or be disjoint.
+
+```C
+#include "libdivide.h"
+
+void divide(uint16_t *array, size_t count, uint16_t divisor)
+{
+    struct libdivide_u16_t fast_d = libdivide_u16_gen(divisor);
+    libdivide_u16_do_array_rvv(array, array, count, &fast_d);
+}
+```
+
+The array functions support `u16` and `s16` in both modes. Each takes its matching
+divider type and can select a loop based on that divider. The target needs
+vector support for the element width. In C++ the functions and types are in
+namespace `libdivide`.
+The unsigned array functions may set the RVV rounding mode (`vxrm`).
+
 ## Performance Tips
 
 For scalar calls on RV64, including targets with RVV enabled,
