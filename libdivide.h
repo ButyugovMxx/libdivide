@@ -830,7 +830,17 @@ static LIBDIVIDE_INLINE struct libdivide_u16_t libdivide_internal_u16_gen(
         const uint32_t dividend = UINT32_MAX >> (15 - floor_log_2_d);
         result.magic = (uint16_t)(1 + dividend / d);
         result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
-#endif
+    } else {
+        const uint32_t dividend = (uint32_t)1 << (16 + floor_log_2_d);
+        const uint16_t q = (uint16_t)(dividend / d);
+        // The dividend has a zero low word, so the low product is exactly |d| - rem.
+        const uint16_t e = (uint16_t)(((uint32_t)q + 1) * d);
+        // e < |d| < 2^(k+1), so bit k selects doubling. When set,
+        // rem = |d| - e < |d| / 2 and doubling needs no carry.
+        const unsigned int add = e >> floor_log_2_d;
+        result.magic = (uint16_t)(1 + (q << add));
+        result.more = (uint8_t)(floor_log_2_d | (add * LIBDIVIDE_ADD_MARKER));
+#else
     } else {
         uint8_t more;
         uint16_t rem, proposed_m;
@@ -861,6 +871,7 @@ static LIBDIVIDE_INLINE struct libdivide_u16_t libdivide_internal_u16_gen(
         // using the smaller power. If we're using the larger power, we
         // subtract one from the shift because it's taken care of by the add
         // indicator. So floor_log_2_d happens to be correct in both cases.
+#endif
     }
     return result;
 }
@@ -1017,7 +1028,17 @@ static LIBDIVIDE_INLINE struct libdivide_u32_t libdivide_internal_u32_gen(
         const uint64_t dividend = UINT64_MAX >> (31 - floor_log_2_d);
         result.magic = (uint32_t)(1 + dividend / d);
         result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
-#endif
+    } else {
+        const uint64_t dividend = (uint64_t)1 << (32 + floor_log_2_d);
+        const uint32_t q = (uint32_t)(dividend / d);
+        // The dividend has a zero low word, so the low product is exactly |d| - rem.
+        const uint32_t e = (uint32_t)(((uint64_t)q + 1) * d);
+        // e < |d| < 2^(k+1), so bit k selects doubling. When set,
+        // rem = |d| - e < |d| / 2 and doubling needs no carry.
+        const unsigned int add = e >> floor_log_2_d;
+        result.magic = 1 + (q << add);
+        result.more = (uint8_t)(floor_log_2_d | (add * LIBDIVIDE_ADD_MARKER));
+#else
     } else {
         uint8_t more;
         uint32_t rem, proposed_m;
@@ -1048,6 +1069,7 @@ static LIBDIVIDE_INLINE struct libdivide_u32_t libdivide_internal_u32_gen(
         // using the smaller power. If we're using the larger power, we
         // subtract one from the shift because it's taken care of by the add
         // indicator. So floor_log_2_d happens to be correct in both cases.
+#endif
     }
     return result;
 }
@@ -1392,7 +1414,20 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
         result.magic = (int16_t)(1 + dividend / absD);
         result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
                                 (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
-#endif
+    } else {
+        const uint32_t dividend = (uint32_t)1 << (15 + floor_log_2_d);
+        const uint16_t q = (uint16_t)(dividend / absD);
+        // The dividend has a zero low word, so the low product is exactly |d| - rem.
+        const uint16_t e = (uint16_t)(((uint32_t)q + 1) * absD);
+        // e < |d| < 2^(k+1), so bit k selects doubling. When set,
+        // rem = |d| - e < |d| / 2 and doubling needs no carry.
+        const unsigned int add = e >> floor_log_2_d;
+        const uint16_t magic = (uint16_t)(1 + (q << add));
+        const uint16_t sign = (uint16_t)-(d < 0);
+        result.magic = (int16_t)((magic ^ sign) - sign);
+        result.more = (uint8_t)((floor_log_2_d - 1 + add) | (add * LIBDIVIDE_ADD_MARKER) |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#else
     } else {
         LIBDIVIDE_ASSERT(floor_log_2_d >= 1);
 
@@ -1432,6 +1467,7 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
 
         result.more = more;
         result.magic = magic;
+#endif
     }
     return result;
 }
@@ -1576,7 +1612,20 @@ static LIBDIVIDE_INLINE struct libdivide_s32_t libdivide_internal_s32_gen(
         result.magic = (int32_t)(1 + dividend / absD);
         result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
                                 (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
-#endif
+    } else {
+        const uint64_t dividend = (uint64_t)1 << (31 + floor_log_2_d);
+        const uint32_t q = (uint32_t)(dividend / absD);
+        // The dividend has a zero low word, so the low product is exactly |d| - rem.
+        const uint32_t e = (uint32_t)(((uint64_t)q + 1) * absD);
+        // e < |d| < 2^(k+1), so bit k selects doubling. When set,
+        // rem = |d| - e < |d| / 2 and doubling needs no carry.
+        const unsigned int add = e >> floor_log_2_d;
+        const uint32_t magic = (uint32_t)(1 + (q << add));
+        const uint32_t sign = (uint32_t)-(d < 0);
+        result.magic = (int32_t)((magic ^ sign) - sign);
+        result.more = (uint8_t)((floor_log_2_d - 1 + add) | (add * LIBDIVIDE_ADD_MARKER) |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#else
     } else {
         LIBDIVIDE_ASSERT(floor_log_2_d >= 1);
 
@@ -1616,6 +1665,7 @@ static LIBDIVIDE_INLINE struct libdivide_s32_t libdivide_internal_s32_gen(
 
         result.more = more;
         result.magic = magic;
+#endif
     }
     return result;
 }
