@@ -1136,6 +1136,101 @@ static LIBDIVIDE_INLINE uint32_t libdivide_u32_branchfree_do(
 #endif
 }
 
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector) && (__riscv_v_elen >= 32)
+static LIBDIVIDE_INLINE void libdivide_u32_shift_array_rvv(
+    const uint32_t *input, uint32_t *output, size_t count, uint8_t shift) {
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e32m8(count);
+        const vuint32m8_t n = __riscv_vle32_v_u32m8(input, vl);
+        const vuint32m8_t q = __riscv_vsrl_vx_u32m8(n, shift, vl);
+        __riscv_vse32_v_u32m8(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_u32_average_array_rvv(
+    const uint32_t *input, uint32_t *output, size_t count, uint32_t magic, uint8_t shift) {
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e32m8(count);
+        const vuint32m8_t n = __riscv_vle32_v_u32m8(input, vl);
+        vuint32m8_t q = __riscv_vmulhu_vx_u32m8(n, magic, vl);
+#if defined(__riscv_v_intrinsic) && (__riscv_v_intrinsic >= 12000)
+        q = __riscv_vaaddu_vv_u32m8(n, q, __RISCV_VXRM_RDN, vl);
+#else
+        vuint32m8_t half_diff = __riscv_vsub_vv_u32m8(n, q, vl);
+        half_diff = __riscv_vsrl_vx_u32m8(half_diff, 1, vl);
+        q = __riscv_vadd_vv_u32m8(q, half_diff, vl);
+#endif
+        q = __riscv_vsrl_vx_u32m8(q, shift, vl);
+        __riscv_vse32_v_u32m8(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+// Divide count elements. The input and output buffers may coincide or be disjoint.
+static LIBDIVIDE_INLINE void libdivide_u32_do_array_rvv(
+    const uint32_t *input, uint32_t *output, size_t count,
+    const struct libdivide_u32_t *denom) {
+    const uint32_t magic = denom->magic;
+    const uint8_t more = denom->more;
+    const uint8_t shift = more & LIBDIVIDE_32_SHIFT_MASK;
+
+    if (count <= 4) {
+        for (size_t i = 0; i < count; ++i) {
+            output[i] = libdivide_u32_do_raw(input[i], magic, more);
+        }
+        return;
+    }
+
+    if (!magic) {
+        libdivide_u32_shift_array_rvv(input, output, count, shift);
+        return;
+    }
+    if (more & LIBDIVIDE_ADD_MARKER) {
+        libdivide_u32_average_array_rvv(input, output, count, magic, shift);
+        return;
+    }
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e32m8(count);
+        const vuint32m8_t n = __riscv_vle32_v_u32m8(input, vl);
+        vuint32m8_t q = __riscv_vmulhu_vx_u32m8(n, magic, vl);
+        q = __riscv_vsrl_vx_u32m8(q, shift, vl);
+        __riscv_vse32_v_u32m8(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_u32_branchfree_do_array_rvv(
+    const uint32_t *input, uint32_t *output, size_t count,
+    const struct libdivide_u32_branchfree_t *denom) {
+    const uint32_t magic = denom->magic;
+    const uint8_t shift = denom->more;
+
+    if (count <= 2) {
+        for (size_t i = 0; i < count; ++i) {
+#if __riscv_xlen == 64
+            output[i] = libdivide_u32_branchfree_do_scalar_rv64(input[i], denom);
+#else
+            output[i] = libdivide_u32_branchfree_do(input[i], denom);
+#endif
+        }
+        return;
+    }
+    // The branchfree descriptor for a power of two stores the shift minus one.
+    if (!magic) {
+        libdivide_u32_shift_array_rvv(input, output, count, (uint8_t)(shift + 1));
+        return;
+    }
+    libdivide_u32_average_array_rvv(input, output, count, magic, shift);
+}
+#endif
+
 static LIBDIVIDE_INLINE uint32_t libdivide_u32_recover(const struct libdivide_u32_t *denom) {
     uint8_t more = denom->more;
     uint8_t shift = more & LIBDIVIDE_32_SHIFT_MASK;
@@ -1306,6 +1401,99 @@ static LIBDIVIDE_INLINE uint64_t libdivide_u64_branchfree_do(
     uint64_t t = ((numer - q) >> 1) + q;
     return t >> denom->more;
 }
+
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector) && (__riscv_v_elen >= 64)
+static LIBDIVIDE_INLINE void libdivide_u64_shift_array_rvv(
+    const uint64_t *input, uint64_t *output, size_t count, uint8_t shift) {
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e64m8(count);
+        const vuint64m8_t n = __riscv_vle64_v_u64m8(input, vl);
+        const vuint64m8_t q = __riscv_vsrl_vx_u64m8(n, shift, vl);
+        __riscv_vse64_v_u64m8(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_u64_average_array_rvv(
+    const uint64_t *input, uint64_t *output, size_t count, uint64_t magic, uint8_t shift) {
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e64m8(count);
+        const vuint64m8_t n = __riscv_vle64_v_u64m8(input, vl);
+        vuint64m8_t q = __riscv_vmulhu_vx_u64m8(n, magic, vl);
+#if defined(__riscv_v_intrinsic) && (__riscv_v_intrinsic >= 12000)
+        q = __riscv_vaaddu_vv_u64m8(n, q, __RISCV_VXRM_RDN, vl);
+#else
+        vuint64m8_t half_diff = __riscv_vsub_vv_u64m8(n, q, vl);
+        half_diff = __riscv_vsrl_vx_u64m8(half_diff, 1, vl);
+        q = __riscv_vadd_vv_u64m8(q, half_diff, vl);
+#endif
+        q = __riscv_vsrl_vx_u64m8(q, shift, vl);
+        __riscv_vse64_v_u64m8(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+// Divide count elements. The input and output buffers may coincide or be disjoint.
+static LIBDIVIDE_INLINE void libdivide_u64_do_array_rvv(
+    const uint64_t *input, uint64_t *output, size_t count,
+    const struct libdivide_u64_t *denom) {
+    const uint64_t magic = denom->magic;
+    const uint8_t more = denom->more;
+    const uint8_t shift = more & LIBDIVIDE_64_SHIFT_MASK;
+
+    if (count <= 16) {
+        for (size_t i = 0; i < count; ++i) {
+            output[i] = libdivide_u64_do_raw(input[i], magic, more);
+        }
+        return;
+    }
+
+    if (!magic) {
+        libdivide_u64_shift_array_rvv(input, output, count, shift);
+        return;
+    }
+    if (more & LIBDIVIDE_ADD_MARKER) {
+        libdivide_u64_average_array_rvv(input, output, count, magic, shift);
+        return;
+    }
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e64m8(count);
+        const vuint64m8_t n = __riscv_vle64_v_u64m8(input, vl);
+        vuint64m8_t q = __riscv_vmulhu_vx_u64m8(n, magic, vl);
+        q = __riscv_vsrl_vx_u64m8(q, shift, vl);
+        __riscv_vse64_v_u64m8(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+
+static LIBDIVIDE_INLINE void libdivide_u64_branchfree_do_array_rvv(
+    const uint64_t *input, uint64_t *output, size_t count,
+    const struct libdivide_u64_branchfree_t *denom) {
+    const uint64_t magic = denom->magic;
+    const uint8_t shift = denom->more;
+
+    if (count <= 16) {
+        for (size_t i = 0; i < count; ++i) {
+            const uint64_t n = input[i];
+            const uint64_t q = libdivide_mullhi_u64(n, magic);
+            output[i] = (((n - q) >> 1) + q) >> shift;
+        }
+        return;
+    }
+    // The branchfree descriptor for a power of two stores the shift minus one.
+    if (!magic) {
+        libdivide_u64_shift_array_rvv(input, output, count, (uint8_t)(shift + 1));
+        return;
+    }
+    libdivide_u64_average_array_rvv(input, output, count, magic, shift);
+}
+#endif
 
 static LIBDIVIDE_INLINE uint64_t libdivide_u64_recover(const struct libdivide_u64_t *denom) {
     uint8_t more = denom->more;

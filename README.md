@@ -149,7 +149,7 @@ void divide(uint16_t *array, size_t count, uint16_t divisor)
 }
 ```
 
-The array functions support `u16` and `s16` in both modes. Each takes its matching
+The array functions support `u16`, `u32`, `u64` and `s16` in both modes. Each takes its matching
 divider type and can select a loop based on that divider. The target needs
 vector support for the element width. In C++ the functions and types are in
 namespace `libdivide`.
