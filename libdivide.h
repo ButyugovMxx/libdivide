@@ -546,6 +546,23 @@ static LIBDIVIDE_INLINE uint32_t libdivide_64_div_32_to_32(
 #endif
 }
 
+#if defined(__riscv) && (__riscv_xlen == 64)
+static LIBDIVIDE_INLINE uint64_t libdivide_correct_u64_quotient_digit(
+    uint64_t den, uint64_t c1, uint64_t c2, uint64_t *qhat) {
+    // c2 - c1 is the partial remainder before correction, modulo 2**64.
+    uint64_t rem = c2 - c1;
+    if (c1 > c2) {
+        rem += den;
+        *qhat -= 1;
+        if (c1 - c2 > den) {
+            rem += den;
+            *qhat -= 1;
+        }
+    }
+    return rem;
+}
+#endif
+
 // libdivide_128_div_64_to_64: divides a 128-bit uint {numhi, numlo} by a 64-bit uint {den}. The
 // result must fit in 64 bits. Returns the quotient directly and the remainder in *r
 static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
@@ -575,9 +592,11 @@ static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
     // The normalization shift factor.
     int shift;
 
+#if !(defined(__riscv) && (__riscv_xlen == 64))
     // Original values used for the remainder computation (before normalizing).
     uint64_t den10 = den;
     uint64_t num10 = numlo;
+#endif
 
     // The high and low digits of our denominator (after normalizing).
     // Also the low 2 digits of our numerator (after normalizing).
@@ -629,11 +648,16 @@ static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
     rhat = numhi % den1;
     c1 = qhat * den0;
     c2 = rhat * b + num1;
+#if defined(__riscv) && (__riscv_xlen == 64)
+    rem = libdivide_correct_u64_quotient_digit(den, c1, c2, &qhat);
+    q1 = (uint32_t)qhat;
+#else
     if (c1 > c2) qhat -= (c1 - c2 > den) ? 2 : 1;
     q1 = (uint32_t)qhat;
 
     // Compute the true (partial) remainder.
     rem = numhi * b + num1 - q1 * den;
+#endif
 
     // We wish to compute q0 = [rem1 rem0 n0] / [d1 d0].
     // Estimate q0 as [rem1 rem0] / [d1] and correct it.
@@ -641,13 +665,22 @@ static LIBDIVIDE_INLINE uint64_t libdivide_128_div_64_to_64(
     rhat = rem % den1;
     c1 = qhat * den0;
     c2 = rhat * b + num0;
+#if defined(__riscv) && (__riscv_xlen == 64)
+    rem = libdivide_correct_u64_quotient_digit(den, c1, c2, &qhat);
+#else
     if (c1 > c2) qhat -= (c1 - c2 > den) ? 2 : 1;
+#endif
     q0 = (uint32_t)qhat;
 
     q = ((uint64_t)q1 << 32) | q0;
 
     // Return remainder if requested.
+#if defined(__riscv) && (__riscv_xlen == 64)
+    // Undo the normalization of the corrected remainder.
+    if (r) *r = rem >> shift;
+#else
     if (r) *r = num10 - q * den10;
+#endif
     return q;
 #endif
 }
