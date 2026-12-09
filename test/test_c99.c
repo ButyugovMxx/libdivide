@@ -105,6 +105,140 @@ void test_s64(void) {
    TEST_BODY(int64_t, INT64_MAX, denom, divider, PRId64, OP_S64)
 }
 
+#if defined(__riscv) && (__riscv_xlen == 64)
+static void test_u32_branchfree_scalar(void) {
+   const uint32_t divisors[] = {2, 3, 7, 37, 256, UINT32_C(1) << 31, UINT32_MAX};
+   const uint32_t numerators[] = {0, 1, 255, 256, UINT32_C(1) << 31, UINT32_MAX};
+   for (size_t j = 0; j < sizeof(divisors) / sizeof(divisors[0]); ++j) {
+      const uint32_t d = divisors[j];
+      const struct libdivide_u32_branchfree_t divider = libdivide_u32_branchfree_gen(d);
+      for (size_t i = 0; i < sizeof(numerators) / sizeof(numerators[0]); ++i) {
+         const uint32_t n = numerators[i];
+         const uint32_t actual = libdivide_u32_branchfree_do_scalar_rv64(n, &divider);
+         ASSERT_EQUAL(uint32_t, n, d, actual, n / d, PRIu32)
+      }
+   }
+}
+
+static void test_wide_division(void) {
+   const struct {
+      uint64_t hi, lo, den, quotient, remainder;
+   } cases[] = {
+      {0, 1, 1, 1, 0},
+      // The first quotient digit needs one correction.
+      {0x4000000000000000ULL, 1, 0x80000000ffffffffULL,
+       0x7fffffff00000002ULL, 0x7ffffffd00000003ULL},
+      // The first digit needs two corrections after normalization.
+      {0x4000000000000000ULL, 0x8000000000000000ULL, 0x400000007fffffffULL,
+       0xfffffffe00000009ULL, 0x3ffffff980000009ULL},
+      // The second digit needs two corrections.
+      {0x80000000ULL, 1, 0x80000000ffffffffULL, 0xfffffffeULL, 0x2ffffffffULL},
+      {UINT64_MAX, 0, UINT64_MAX, UINT64_MAX, UINT64_MAX},
+      {0, 1, 0, UINT64_MAX, UINT64_MAX},
+   };
+   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+      uint64_t remainder;
+      uint64_t quotient =
+         libdivide_128_div_64_to_64(cases[i].hi, cases[i].lo, cases[i].den, &remainder);
+      if (quotient != cases[i].quotient || remainder != cases[i].remainder) {
+         fprintf(stderr, "Wide division case %zu: got quotient %" PRIu64 " and remainder %" PRIu64 "\n",
+                 i, quotient, remainder);
+         abort();
+      }
+      quotient = libdivide_128_div_64_to_64(cases[i].hi, cases[i].lo, cases[i].den, NULL);
+      if (quotient != cases[i].quotient) {
+         fprintf(stderr, "Wide division case %zu with null remainder: got quotient %" PRIu64 "\n",
+                 i, quotient);
+         abort();
+      }
+   }
+}
+#endif
+
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector)
+
+// Check short, full and partial vector groups, including exact in-place writes.
+#define TEST_RVV_ARRAY(name, type, d, input, count)                                         \
+   do {                                                                                     \
+      const struct libdivide_##name##_t divider = libdivide_##name##_gen(d);                \
+      type result[258];                                                                     \
+      libdivide_##name##_do_array_rvv(NULL, NULL, 0, &divider);                             \
+      result[count] = 123;                                                                  \
+      libdivide_##name##_do_array_rvv(input, result, count, &divider);                      \
+      if (result[count] != 123) abort();                                                    \
+      for (size_t i = 0; i < count; ++i) {                                                  \
+         if (result[i] != (type)(input[i] / d)) abort();                                    \
+         result[i] = input[i];                                                              \
+      }                                                                                     \
+      libdivide_##name##_do_array_rvv(result, result, count, &divider);                     \
+      for (size_t i = 0; i < count; ++i)                                                    \
+         if (result[i] != (type)(input[i] / d)) abort();                                    \
+      if (result[count] != 123) abort();                                                    \
+   } while (0)
+
+#define TEST_RVV_WIDE_ARRAYS(bits, max_unsigned, min_signed, max_signed)                    \
+   do {                                                                                     \
+      typedef uint##bits##_t unsigned_type;                                                 \
+      typedef int##bits##_t signed_type;                                                    \
+      const unsigned_type udivisors[] = {                                                   \
+         1, 2, 3, 7, 37, 256, (max_unsigned / 2) + 1, max_unsigned};                        \
+      const signed_type sdivisors[] = {                                                     \
+         1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256, min_signed, max_signed};               \
+      unsigned_type unums[257] = {max_unsigned, 0, 1};                                      \
+      signed_type snums[257] = {min_signed, max_signed, -1, 0, 1};                          \
+      for (size_t i = 5; i < 257; ++i) {                                                    \
+         unums[i] = (unsigned_type)(UINT64_C(0x9e3779b97f4a7c15) * i);                      \
+         snums[i] = (signed_type)(UINT64_C(0xd1b54a32d192ed03) * i);                        \
+      }                                                                                     \
+      for (size_t k = 0; k < sizeof(counts) / sizeof(counts[0]); ++k) {                     \
+         const size_t count = counts[k];                                                    \
+         for (size_t j = 0; j < sizeof(udivisors) / sizeof(udivisors[0]); ++j) {            \
+            const unsigned_type d = udivisors[j];                                           \
+            TEST_RVV_ARRAY(u##bits, unsigned_type, d, unums, count);                        \
+            if (d != 1) TEST_RVV_ARRAY(u##bits##_branchfree, unsigned_type, d, unums, count);\
+         }                                                                                  \
+         for (size_t j = 0; j < sizeof(sdivisors) / sizeof(sdivisors[0]); ++j) {            \
+            const signed_type d = sdivisors[j];                                             \
+            TEST_RVV_ARRAY(s##bits##_branchfree, signed_type, d, snums, count);             \
+         }                                                                                  \
+      }                                                                                     \
+   } while (0)
+
+static void test_rvv_arrays(void) {
+   const uint16_t udivisors[] = {1, 2, 3, 7, 37, 256, 32768, UINT16_MAX};
+   const int16_t sdivisors[] = {1, -1, 2, -2, 3, -3, 7, -7, 37, -37, 256, -256, INT16_MIN, INT16_MAX};
+   const size_t counts[] = {1, 2, 3, 4, 8, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257};
+   uint16_t unsigned_input[257] = {UINT16_MAX, 0, 1};
+   int16_t signed_input[257] = {INT16_MIN, INT16_MAX, -1, 0, 1};
+   for (size_t i = 5; i < 257; ++i) {
+      unsigned_input[i] = (uint16_t)(24989U * i);
+      signed_input[i] = (int16_t)(25303U * i);
+   }
+   for (size_t k = 0; k < sizeof(counts) / sizeof(counts[0]); ++k) {
+      const size_t count = counts[k];
+      for (size_t j = 0; j < sizeof(udivisors) / sizeof(udivisors[0]); ++j) {
+         const uint16_t d = udivisors[j];
+         TEST_RVV_ARRAY(u16, uint16_t, d, unsigned_input, count);
+         if (d != 1) TEST_RVV_ARRAY(u16_branchfree, uint16_t, d, unsigned_input, count);
+      }
+      for (size_t j = 0; j < sizeof(sdivisors) / sizeof(sdivisors[0]); ++j) {
+         const int16_t d = sdivisors[j];
+         TEST_RVV_ARRAY(s16, int16_t, d, signed_input, count);
+         TEST_RVV_ARRAY(s16_branchfree, int16_t, d, signed_input, count);
+      }
+   }
+#if __riscv_v_elen >= 32
+   TEST_RVV_WIDE_ARRAYS(32, UINT32_MAX, INT32_MIN, INT32_MAX);
+#endif
+#if __riscv_v_elen >= 64
+   TEST_RVV_WIDE_ARRAYS(64, UINT64_MAX, INT64_MIN, INT64_MAX);
+#endif
+}
+#undef TEST_RVV_WIDE_ARRAYS
+#undef TEST_RVV_ARRAY
+
+#endif
+
 int main (int argc, char *argv[]) { 
    UNUSED(argc);
    UNUSED(argv);
@@ -115,6 +249,13 @@ int main (int argc, char *argv[]) {
    test_s32();
    test_u64();
    test_s64();
+#if defined(__riscv) && (__riscv_xlen == 64)
+   test_u32_branchfree_scalar();
+   test_wide_division();
+#endif
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector)
+   test_rvv_arrays();
+#endif
 
    return 0;
 }
