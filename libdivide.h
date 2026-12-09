@@ -823,6 +823,14 @@ static LIBDIVIDE_INLINE struct libdivide_u16_t libdivide_internal_u16_gen(
         // 1 in its recovery algorithm.
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d - (branchfree != 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // d is not a power of two, so subtracting one from the power-of-two
+        // dividend preserves the quotient, even when that power needs 33 bits.
+        const uint32_t dividend = UINT32_MAX >> (15 - floor_log_2_d);
+        result.magic = (uint16_t)(1 + dividend / d);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
+#endif
     } else {
         uint8_t more;
         uint16_t rem, proposed_m;
@@ -1002,6 +1010,14 @@ static LIBDIVIDE_INLINE struct libdivide_u32_t libdivide_internal_u32_gen(
         // 1 in its recovery algorithm.
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d - (branchfree != 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // d is not a power of two, so subtracting one from the power-of-two
+        // dividend preserves the quotient, even when that power needs 65 bits.
+        const uint64_t dividend = UINT64_MAX >> (31 - floor_log_2_d);
+        result.magic = (uint32_t)(1 + dividend / d);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
+#endif
     } else {
         uint8_t more;
         uint32_t rem, proposed_m;
@@ -1180,6 +1196,14 @@ static LIBDIVIDE_INLINE struct libdivide_u64_t libdivide_internal_u64_gen(
         // 1 in its recovery algorithm.
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d - (branchfree != 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // Subtract d from the high word to discard the known top quotient
+        // bit. Unsigned wrap also handles floor_log_2_d == 63.
+        const uint64_t high = (((uint64_t)1 << floor_log_2_d) << 1) - d;
+        result.magic = 1 + libdivide_128_div_64_to_64(high, 0, d, 0);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER);
+#endif
     } else {
         uint64_t proposed_m, rem;
         uint8_t more;
@@ -1361,6 +1385,14 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
         // Branchfree and normal paths are exactly the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // The full-scale numerator fits in a single RV64 register.
+        const uint32_t dividend = (uint32_t)1 << (16 + floor_log_2_d);
+        result.magic = (int16_t)(1 + dividend / absD);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#endif
     } else {
         LIBDIVIDE_ASSERT(floor_log_2_d >= 1);
 
@@ -1537,6 +1569,14 @@ static LIBDIVIDE_INLINE struct libdivide_s32_t libdivide_internal_s32_gen(
         // Branchfree and normal paths are exactly the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        // The full-scale numerator fits in a single RV64 register.
+        const uint64_t dividend = (uint64_t)1 << (32 + floor_log_2_d);
+        result.magic = (int32_t)(1 + dividend / absD);
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#endif
     } else {
         LIBDIVIDE_ASSERT(floor_log_2_d >= 1);
 
@@ -1715,6 +1755,13 @@ static LIBDIVIDE_INLINE struct libdivide_s64_t libdivide_internal_s64_gen(
         // Branchfree and non-branchfree cases are the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#if defined(__riscv_div) && (__riscv_xlen == 64)
+    } else if (branchfree) {
+        const uint64_t high = (uint64_t)1 << floor_log_2_d;
+        result.magic = (int64_t)(1 + libdivide_128_div_64_to_64(high, 0, absD, 0));
+        result.more = (uint8_t)(floor_log_2_d | LIBDIVIDE_ADD_MARKER |
+                                (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+#endif
     } else {
         // the dividend here is 2**(floor_log_2_d + 63), so the low 64 bit word
         // is 0 and the high word is floor_log_2_d - 1
