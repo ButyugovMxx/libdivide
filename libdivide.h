@@ -2037,6 +2037,41 @@ static LIBDIVIDE_INLINE int32_t libdivide_s32_branchfree_do(int32_t numer, const
     return q;
 }
 
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector) && (__riscv_v_elen >= 32)
+static LIBDIVIDE_INLINE void libdivide_s32_branchfree_do_array_rvv(
+    const int32_t *input, int32_t *output, size_t count,
+    const struct libdivide_s32_branchfree_t *denom) {
+    const uint8_t more = denom->more;
+    const uint8_t shift = more & LIBDIVIDE_32_SHIFT_MASK;
+    const int negative = (more & LIBDIVIDE_NEGATIVE_DIVISOR) != 0;
+    // Adjust the multiplier once so negative divisors use subtraction in the loop.
+    const int32_t magic = negative ? (int32_t)(-(uint32_t)denom->magic) : denom->magic;
+    const int32_t bias = (int32_t)(((uint32_t)1 << shift) - 1);
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e32m4(count);
+        const vint32m4_t n = __riscv_vle32_v_i32m4(input, vl);
+        vint32m4_t q;
+        if (magic) {
+            q = __riscv_vmulh_vx_i32m4(n, magic, vl);
+            q = negative ? __riscv_vsub_vv_i32m4(q, n, vl) : __riscv_vadd_vv_i32m4(q, n, vl);
+            q = __riscv_vsra_vx_i32m4(q, shift, vl);
+            const vuint32m4_t bits = __riscv_vreinterpret_v_i32m4_u32m4(q);
+            const vuint32m4_t adjustment = __riscv_vsrl_vx_u32m4(bits, 31, vl);
+            q = __riscv_vadd_vv_i32m4(q, __riscv_vreinterpret_v_u32m4_i32m4(adjustment), vl);
+        } else {
+            const vbool8_t below_zero = __riscv_vmslt_vx_i32m4_b8(n, 0, vl);
+            q = __riscv_vadd_vx_i32m4_mu(below_zero, n, n, bias, vl);
+            q = __riscv_vsra_vx_i32m4(q, shift, vl);
+            if (negative) q = __riscv_vneg_v_i32m4(q, vl);
+        }
+        __riscv_vse32_v_i32m4(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+#endif
+
 static LIBDIVIDE_INLINE int32_t libdivide_s32_recover(const struct libdivide_s32_t *denom) {
     uint8_t more = denom->more;
     uint8_t shift = more & LIBDIVIDE_32_SHIFT_MASK;
@@ -2221,6 +2256,48 @@ static LIBDIVIDE_INLINE int64_t libdivide_s64_branchfree_do(int64_t numer, const
 
     return q;
 }
+
+#if defined(LIBDIVIDE_RVV) && defined(__riscv_vector) && (__riscv_v_elen >= 64)
+static LIBDIVIDE_INLINE void libdivide_s64_branchfree_do_array_rvv(
+    const int64_t *input, int64_t *output, size_t count,
+    const struct libdivide_s64_branchfree_t *denom) {
+    const uint8_t more = denom->more;
+    const uint8_t shift = more & LIBDIVIDE_64_SHIFT_MASK;
+    const int negative = (more & LIBDIVIDE_NEGATIVE_DIVISOR) != 0;
+    // Adjust the multiplier once so negative divisors use subtraction in the loop.
+    const int64_t magic = negative ? (int64_t)(-(uint64_t)denom->magic) : denom->magic;
+    if (count <= 3) {
+        for (size_t i = 0; i < count; ++i) {
+            output[i] = libdivide_s64_do_raw(input[i], magic, (uint8_t)(more | LIBDIVIDE_ADD_MARKER));
+        }
+        return;
+    }
+
+    const int64_t bias = (int64_t)(((uint64_t)1 << shift) - 1);
+    while (count) {
+        const size_t vl = __riscv_vsetvl_e64m4(count);
+        const vint64m4_t n = __riscv_vle64_v_i64m4(input, vl);
+        vint64m4_t q;
+        if (magic) {
+            q = __riscv_vmulh_vx_i64m4(n, magic, vl);
+            q = negative ? __riscv_vsub_vv_i64m4(q, n, vl) : __riscv_vadd_vv_i64m4(q, n, vl);
+            q = __riscv_vsra_vx_i64m4(q, shift, vl);
+            const vuint64m4_t bits = __riscv_vreinterpret_v_i64m4_u64m4(q);
+            const vuint64m4_t adjustment = __riscv_vsrl_vx_u64m4(bits, 63, vl);
+            q = __riscv_vadd_vv_i64m4(q, __riscv_vreinterpret_v_u64m4_i64m4(adjustment), vl);
+        } else {
+            const vbool16_t below_zero = __riscv_vmslt_vx_i64m4_b16(n, 0, vl);
+            q = __riscv_vadd_vx_i64m4_mu(below_zero, n, n, bias, vl);
+            q = __riscv_vsra_vx_i64m4(q, shift, vl);
+            if (negative) q = __riscv_vneg_v_i64m4(q, vl);
+        }
+        __riscv_vse64_v_i64m4(output, q, vl);
+        input += vl;
+        output += vl;
+        count -= vl;
+    }
+}
+#endif
 
 static LIBDIVIDE_INLINE int64_t libdivide_s64_recover(const struct libdivide_s64_t *denom) {
     uint8_t more = denom->more;
