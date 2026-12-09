@@ -134,6 +134,10 @@ Note that you need to define one of macros below to enable vector division:
 
 ## Performance Tips
 
+For scalar calls on RV64, including targets with RVV enabled,
+`libdivide_u32_branchfree_do_scalar_rv64` uses a 64-bit intermediate for
+unsigned 32-bit branchfree division.
+
 * If possible use unsigned integer types because libdivide's unsigned division is measurably
   faster than its signed division. This is especially true for the branchfree divider.
 * Try both the default branchfull divider and the branchfree divider in your program and

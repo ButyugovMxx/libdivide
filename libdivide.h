@@ -847,8 +847,16 @@ static LIBDIVIDE_INLINE uint16_t libdivide_u16_do_raw(uint16_t numer, uint16_t m
     } else {
         uint16_t q = libdivide_mullhi_u16(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
+#if defined(__riscv) && !defined(__riscv_vector)
+            // Combine the average and quotient shifts when compiling scalar code.
+            return (uint16_t)(((uint32_t)numer + q) >> (1 + (more & LIBDIVIDE_16_SHIFT_MASK)));
+#elif defined(__riscv_vector)
+            uint16_t t = (uint16_t)(((uint32_t)numer + q) >> 1);
+            return t >> (more & LIBDIVIDE_16_SHIFT_MASK);
+#else
             uint16_t t = ((numer - q) >> 1) + q;
             return t >> (more & LIBDIVIDE_16_SHIFT_MASK);
+#endif
         } else {
             // All upper bits are 0,
             // don't need to mask them off.
@@ -864,8 +872,15 @@ static LIBDIVIDE_INLINE uint16_t libdivide_u16_do(uint16_t numer, const struct l
 static LIBDIVIDE_INLINE uint16_t libdivide_u16_branchfree_do(
     uint16_t numer, const struct libdivide_u16_branchfree_t *denom) {
     uint16_t q = libdivide_mullhi_u16(numer, denom->magic);
+#if defined(__riscv) && !defined(__riscv_vector)
+    return (uint16_t)(((uint32_t)numer + q) >> (1 + denom->more));
+#elif defined(__riscv_vector)
+    uint16_t t = (uint16_t)(((uint32_t)numer + q) >> 1);
+    return t >> denom->more;
+#else
     uint16_t t = ((numer - q) >> 1) + q;
     return t >> denom->more;
+#endif
 }
 
 static LIBDIVIDE_INLINE uint16_t libdivide_u16_recover(const struct libdivide_u16_t *denom) {
@@ -1008,8 +1023,12 @@ static LIBDIVIDE_INLINE uint32_t libdivide_u32_do_raw(uint32_t numer, uint32_t m
     } else {
         uint32_t q = libdivide_mullhi_u32(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+            return (uint32_t)(((uint64_t)numer + q) >> (1 + (more & LIBDIVIDE_32_SHIFT_MASK)));
+#else
             uint32_t t = ((numer - q) >> 1) + q;
             return t >> (more & LIBDIVIDE_32_SHIFT_MASK);
+#endif
         } else {
             // All upper bits are 0,
             // don't need to mask them off.
@@ -1022,11 +1041,24 @@ static LIBDIVIDE_INLINE uint32_t libdivide_u32_do(uint32_t numer, const struct l
     return libdivide_u32_do_raw(numer, denom->magic, denom->more);
 }
 
+#if defined(__riscv) && (__riscv_xlen == 64)
+// The sum fits in 33 bits. Combine the average and quotient shifts.
+static LIBDIVIDE_INLINE uint32_t libdivide_u32_branchfree_do_scalar_rv64(
+    uint32_t numer, const struct libdivide_u32_branchfree_t *denom) {
+    uint32_t q = libdivide_mullhi_u32(numer, denom->magic);
+    return (uint32_t)(((uint64_t)numer + q) >> (1 + denom->more));
+}
+#endif
+
 static LIBDIVIDE_INLINE uint32_t libdivide_u32_branchfree_do(
     uint32_t numer, const struct libdivide_u32_branchfree_t *denom) {
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    return libdivide_u32_branchfree_do_scalar_rv64(numer, denom);
+#else
     uint32_t q = libdivide_mullhi_u32(numer, denom->magic);
     uint32_t t = ((numer - q) >> 1) + q;
     return t >> denom->more;
+#endif
 }
 
 static LIBDIVIDE_INLINE uint32_t libdivide_u32_recover(const struct libdivide_u32_t *denom) {
