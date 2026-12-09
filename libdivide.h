@@ -1566,8 +1566,13 @@ static LIBDIVIDE_INLINE int32_t libdivide_s32_do_raw(int32_t numer, int32_t magi
         uint32_t uq = numer + ((numer >> 31) & mask);
         int32_t q = (int32_t)uq;
         q >>= shift;
+#if defined(__riscv)
+        // A loop using one divider can hoist the test and the positive path skips negation.
+        return sign ? (int32_t)(-(uint32_t)q) : q;
+#else
         q = (q ^ sign) - sign;
         return q;
+#endif
     } else {
         uint32_t uq = (uint32_t)libdivide_mullhi_s32(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
@@ -1740,8 +1745,12 @@ static LIBDIVIDE_INLINE int64_t libdivide_s64_do_raw(int64_t numer, int64_t magi
         q >>= shift;
         // must be arithmetic shift and then sign-extend
         int64_t sign = (int8_t)more >> 7;
+#if defined(__riscv)
+        return sign ? (int64_t)(-(uint64_t)q) : q;
+#else
         q = (q ^ sign) - sign;
         return q;
+#endif
     } else {
         uint64_t uq = (uint64_t)libdivide_mullhi_s64(numer, magic);
         if (more & LIBDIVIDE_ADD_MARKER) {
