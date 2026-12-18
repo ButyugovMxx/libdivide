@@ -1361,6 +1361,23 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
     }
 
     struct libdivide_s16_t result;
+#if defined(__riscv_div) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    if (branchfree) {
+        const int32_t widened = d;
+        const int32_t negated = -widened;
+        const uint32_t absD = (uint32_t)(widened > negated ? widened : negated);
+        const uint32_t floor_log_2_d = 31 - libdivide_count_leading_zeros32(absD);
+        result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
+        if ((absD & (absD - 1)) == 0) {
+            result.magic = 0;
+        } else {
+            const uint32_t dividend = (uint32_t)1 << (16 + floor_log_2_d);
+            result.magic = (int16_t)(1 + dividend / absD);
+            result.more |= LIBDIVIDE_ADD_MARKER;
+        }
+        return result;
+    }
+#endif
 
     // If d is a power of 2, or negative a power of 2, we have to use a shift.
     // This is especially important because the magic algorithm fails for -1.
@@ -1377,7 +1394,7 @@ static LIBDIVIDE_INLINE struct libdivide_s16_t libdivide_internal_s16_gen(
         // Branchfree and normal paths are exactly the same
         result.magic = 0;
         result.more = (uint8_t)(floor_log_2_d | (d < 0 ? LIBDIVIDE_NEGATIVE_DIVISOR : 0));
-#if defined(__riscv_div) && (__riscv_xlen == 64)
+#if defined(__riscv_div) && (__riscv_xlen == 64) && defined(__riscv_vector)
     } else if (branchfree) {
         // The full-scale numerator fits in a single RV64 register.
         const uint32_t dividend = (uint32_t)1 << (16 + floor_log_2_d);
@@ -1485,7 +1502,12 @@ static LIBDIVIDE_INLINE int16_t libdivide_s16_branchfree_do(int16_t numer, const
     // If q is negative, we want to add either (2**shift)-1 if d is a power of
     // 2, or (2**shift) if it is not a power of 2
     uint16_t is_power_of_2 = (magic == 0);
+#if defined(__riscv) && (__riscv_xlen == 64)
+    // The branchfree multiplier is non-positive, so q and numer have the same sign.
+    uint16_t q_sign = (uint16_t)(numer >> 15);
+#else
     uint16_t q_sign = (uint16_t)(q >> 15);
+#endif
     q += q_sign & (((uint16_t)1 << shift) - is_power_of_2);
 
     // Now arithmetic right shift
@@ -1671,7 +1693,12 @@ static LIBDIVIDE_INLINE int32_t libdivide_s32_branchfree_do(int32_t numer, const
     // If q is negative, we want to add either (2**shift)-1 if d is a power of
     // 2, or (2**shift) if it is not a power of 2
     uint32_t is_power_of_2 = (magic == 0);
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(__riscv_vector)
+    // The branchfree multiplier is non-positive, so q and numer have the same sign.
+    uint32_t q_sign = (uint32_t)(numer >> 31);
+#else
     uint32_t q_sign = (uint32_t)(q >> 31);
+#endif
     q += q_sign & (((uint32_t)1 << shift) - is_power_of_2);
 
     // Now arithmetic right shift
@@ -1856,7 +1883,12 @@ static LIBDIVIDE_INLINE int64_t libdivide_s64_branchfree_do(int64_t numer, const
     // If q is negative, we want to add either (2**shift)-1 if d is a power of
     // 2, or (2**shift) if it is not a power of 2.
     uint64_t is_power_of_2 = (magic == 0);
+#if defined(__riscv) && (__riscv_xlen == 64)
+    // The branchfree multiplier is non-positive, so q and numer have the same sign.
+    uint64_t q_sign = (uint64_t)(numer >> 63);
+#else
     uint64_t q_sign = (uint64_t)(q >> 63);
+#endif
     q += q_sign & (((uint64_t)1 << shift) - is_power_of_2);
 
     // Arithmetic right shift

@@ -155,6 +155,34 @@ static void test_wide_division(void) {
 }
 #endif
 
+// Exercise sign correction in the branchfree multiplier and shift paths.
+#define TEST_SIGNED_BRANCHFREE(bits, minimum, maximum)                                     \
+   do {                                                                                    \
+      const int##bits##_t divisors[] = {1, -1, 2, -2, 3, -3, 37, -37, 256, -256,             \
+         minimum, maximum};                                                                \
+      const int##bits##_t numerators[] = {minimum, minimum + 1, -257, -256, -37, -3, -1,   \
+         0, 1, 3, 37, 256, 257, maximum - 1, maximum};                                     \
+      for (size_t j = 0; j < sizeof(divisors) / sizeof(divisors[0]); ++j) {                 \
+         const int##bits##_t d = divisors[j];                                               \
+         const struct libdivide_s##bits##_branchfree_t divider =                            \
+             libdivide_s##bits##_branchfree_gen(d);                                         \
+         for (size_t i = 0; i < sizeof(numerators) / sizeof(numerators[0]); ++i) {           \
+            const int##bits##_t n = numerators[i];                                         \
+            if (n == minimum && d == -1) continue;                                         \
+            const int##bits##_t actual = libdivide_s##bits##_branchfree_do(n, &divider);    \
+            const int##bits##_t expected = n / d;                                          \
+            ASSERT_EQUAL(int##bits##_t, n, d, actual, expected, PRId##bits)                  \
+         }                                                                                 \
+      }                                                                                    \
+   } while (0)
+
+static void test_signed_branchfree(void) {
+   TEST_SIGNED_BRANCHFREE(16, INT16_MIN, INT16_MAX);
+   TEST_SIGNED_BRANCHFREE(32, INT32_MIN, INT32_MAX);
+   TEST_SIGNED_BRANCHFREE(64, INT64_MIN, INT64_MAX);
+}
+#undef TEST_SIGNED_BRANCHFREE
+
 int main (int argc, char *argv[]) { 
    UNUSED(argc);
    UNUSED(argv);
@@ -165,6 +193,7 @@ int main (int argc, char *argv[]) {
    test_s32();
    test_u64();
    test_s64();
+   test_signed_branchfree();
 #if defined(__riscv) && (__riscv_xlen == 64)
    test_u32_branchfree_scalar();
    test_wide_division();
