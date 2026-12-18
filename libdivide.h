@@ -1309,6 +1309,30 @@ static LIBDIVIDE_INLINE void libdivide_u64_shift_array_rvv(
 
 static LIBDIVIDE_INLINE void libdivide_u64_average_array_rvv(
     const uint64_t *input, uint64_t *output, size_t count, uint64_t magic, uint8_t shift) {
+#if defined(__riscv_v_intrinsic) && (__riscv_v_intrinsic >= 12000)
+    // Two independent m4 chains fit in the vector register file. Process the
+    // same number of lanes per full iteration as one m8 group.
+    if (count >= 64) {
+        const size_t half = __riscv_vsetvlmax_e64m4();
+        while (count >= 2 * half) {
+            const vuint64m4_t n0 = __riscv_vle64_v_u64m4(input, half);
+            const vuint64m4_t n1 = __riscv_vle64_v_u64m4(input + half, half);
+            vuint64m4_t q0 = __riscv_vmulhu_vx_u64m4(n0, magic, half);
+            vuint64m4_t q1 = __riscv_vmulhu_vx_u64m4(n1, magic, half);
+            // Keep both products live; otherwise GCC can reuse the first product's group.
+            __asm__ volatile("" : "+vr"(q0), "+vr"(q1));
+            q0 = __riscv_vaaddu_vv_u64m4(n0, q0, __RISCV_VXRM_RDN, half);
+            q1 = __riscv_vaaddu_vv_u64m4(n1, q1, __RISCV_VXRM_RDN, half);
+            q0 = __riscv_vsrl_vx_u64m4(q0, shift, half);
+            q1 = __riscv_vsrl_vx_u64m4(q1, shift, half);
+            __riscv_vse64_v_u64m4(output, q0, half);
+            __riscv_vse64_v_u64m4(output + half, q1, half);
+            input += 2 * half;
+            output += 2 * half;
+            count -= 2 * half;
+        }
+    }
+#endif
     while (count) {
         const size_t vl = __riscv_vsetvl_e64m8(count);
         const vuint64m8_t n = __riscv_vle64_v_u64m8(input, vl);
